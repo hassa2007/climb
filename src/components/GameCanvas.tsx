@@ -318,7 +318,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (sim.secretVaultRequested) {
             sim.secretVaultRequested = false;
-            inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+            inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
             openSecretVaultRef.current?.();
           }
 

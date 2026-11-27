@@ -114,6 +114,7 @@ export class GameSimulation {
   public jetThrottle = 0.85; // 0..1 pilot thrust lever
   public jetPitch = 0; // radians relative to heading
   public gearDeploy = 1; // 1 = extended, 0 = retracted in wheel well
+  private reversedByBrake = false;
 
   // Hidden Secret Coin Vault state (Single-Player Stage 1 only)
   public allowSecretVault = false;
@@ -261,12 +262,15 @@ export class GameSimulation {
       return false;
     }
     this.jetFacing = this.jetFacing === 1 ? -1 : 1;
-    this.v.vx *= 0.35;
+    this.reversedByBrake = false;
+    // Preserve momentum into a smooth aerodynamic banking turn rather than an abrupt stop
+    this.v.vx *= 0.82;
+    this.jetThrottle = Math.max(0.65, this.jetThrottle);
     gameAudio.playClick();
     this.spawnPopup(
       this.v.x,
       this.v.y + 1.85,
-      this.jetFacing === 1 ? 'HEADING EAST →' : 'HEADING WEST ←',
+      this.jetFacing === 1 ? 'BANKING EAST →' : 'BANKING WEST ←',
       '#38BDF8'
     );
     return true;
@@ -276,11 +280,12 @@ export class GameSimulation {
     if (!this.vehicleCfg.canFly || this.isGameOver || this.v.fuel <= 0) return false;
     if (!this.isFlying) {
       this.isFlying = true;
+      this.reversedByBrake = false;
       this.jetThrottle = Math.max(0.75, this.jetThrottle);
-      this.v.vy = Math.max(this.v.vy + 8.5, 9.5);
-      this.v.vx = this.jetFacing * Math.max(Math.abs(this.v.vx), 24);
+      this.v.vy = Math.max(this.v.vy + 7.5, 8.5);
+      this.v.vx = this.jetFacing * Math.max(Math.abs(this.v.vx), 26);
       this.v.omega *= 0.15;
-      this.jetPitch = 0.22;
+      this.jetPitch = 0.24;
       gameAudio.playJetTakeoff();
       this.spawnPopup(this.v.x, this.v.y + 1.85, 'ROTATE · GEAR UP!', '#38BDF8');
       for (let i = 0; i < 12; i++) {
@@ -298,7 +303,8 @@ export class GameSimulation {
     } else {
       this.isFlying = false;
       this.jetFacing = 1;
-      this.jetPitch = 0;
+      this.reversedByBrake = false;
+      this.jetPitch = -0.05;
       this.v.omega *= 0.2;
       gameAudio.playClick();
       this.spawnPopup(this.v.x, this.v.y + 1.65, 'GEAR DOWN · LANDING', '#FDE047');
@@ -586,17 +592,22 @@ export class GameSimulation {
     const brakeActive = hasFuel && input.brake && !holdingVaultRitual;
     const ascendActive = hasFuel && Boolean(input.ascend);
     const descendActive = hasFuel && Boolean(input.descend);
+    const rawPitchStick =
+      hasFuel && typeof input.pitchInput === 'number' && Math.abs(input.pitchInput) > 0.02
+        ? Math.max(-1, Math.min(1, input.pitchInput))
+        : (ascendActive ? 1 : 0) - (descendActive ? 1 : 0);
 
     if (typeof input.throttleTarget === 'number' && cfg.canFly) {
       this.jetThrottle = Math.max(0, Math.min(1, input.throttleTarget));
     }
 
-    if (cfg.canFly && !this.isFlying && ascendActive) {
+    if (cfg.canFly && !this.isFlying && (ascendActive || rawPitchStick > 0.25)) {
       this.toggleFlight();
     }
     if (cfg.canFly && this.isFlying && !hasFuel) {
       this.isFlying = false;
       this.jetFacing = 1;
+      this.reversedByBrake = false;
     }
 
     // Retract / extend jet landing gear smoothly
@@ -606,14 +617,14 @@ export class GameSimulation {
     }
 
     if (hasFuel) {
-      const flightBurn = cfg.canFly && this.isFlying ? 0.38 + this.jetThrottle * 0.55 : 0;
+      const flightBurn = cfg.canFly && this.isFlying ? 0.36 + this.jetThrottle * 0.52 : 0;
       const burnFactor = nitroOn
         ? 1.15
         : cfg.canFly && this.isFlying
-          ? Math.max(0.42, flightBurn)
+          ? Math.max(0.4, flightBurn)
           : throttleActive
             ? 1.0
-            : brakeActive || ascendActive
+            : brakeActive || ascendActive || Math.abs(rawPitchStick) > 0.1
               ? 0.65
               : 0.16;
       v.fuel = Math.max(0, v.fuel - cfg.fuelBurnRate * this.fuelDrainMult * burnFactor * dt);
@@ -623,11 +634,12 @@ export class GameSimulation {
       gameAudio.playLowFuelBeep(dt);
     }
 
-    // Smooth visual yaw banking for the Private Jet (1 = flying/facing right, -1 = left)
+    // Smooth aerodynamic yaw banking for the Private Jet (1 = East, -1 = West)
     if (!cfg.canFly || !this.isFlying) {
       this.jetFacing = 1;
+      this.reversedByBrake = false;
     }
-    this.jetYawVisual += (this.jetFacing - this.jetYawVisual) * Math.min(1, dt * 8.5);
+    this.jetYawVisual += (this.jetFacing - this.jetYawVisual) * Math.min(1, dt * 5.2);
 
     const cosT = Math.cos(v.theta);
     const sinT = Math.sin(v.theta);
@@ -690,65 +702,71 @@ export class GameSimulation {
     let anyGrounded = false;
 
     if (cfg.canFly && this.isFlying) {
-      // SUPERSONIC AIRCRAFT FLIGHT PHYSICS FOR PRIVATE JET (Target: >= 1,000m in 3.0s at Full Thrust)
-      // Pilot Throttle & Airbrake / Reverse handling:
-      // - Holding Thrust (Gas/D/->) pushes throttle to 100% and headings right (+1)
-      // - Holding Airbrake (Brake/A/<-) applies speedbrakes first, then reverses heading (-1) if held
-      // - Holding Climb (W/Up) / Dive (S/Down) smoothly pitches the nose & climbs/descends along vector
+      // REALISTIC SUPERSONIC AIRCRAFT FLIGHT STEERING & TUNED TOP SPEED
+      // - Analog pitch stick / W-S / Up-Down smoothly pitches aircraft nose up to climb or down to dive
+      // - Aerodynamic wing lift aligns climb/dive trajectory with nose angle and airspeed
+      // - Smooth banking turn (Q / Turn button) and speedbrake / reverse (A / <-)
+      // - Tuned Mach ~1.15–1.25 max speed (slightly reduced from peak, still >= 1,000m in 3s)
       if (throttleActive && !brakeActive) {
-        this.jetFacing = 1;
-        this.jetThrottle = Math.min(1, this.jetThrottle + dt * 1.8);
+        if (this.reversedByBrake) {
+          this.jetFacing = 1;
+          this.reversedByBrake = false;
+        }
+        this.jetThrottle = Math.min(1, this.jetThrottle + dt * 1.9);
       } else if (brakeActive && !throttleActive) {
-        if (this.jetFacing === 1 && v.vx > 18) {
-          // Strong speedbrakes before reversing heading
-          this.jetThrottle = Math.max(0, this.jetThrottle - dt * 2.8);
-          fxTotal -= v.vx * cfg.mass * 2.6;
+        if (this.jetFacing === 1 && v.vx > 22) {
+          // Strong aerodynamic speedbrakes while decelerating forward
+          this.jetThrottle = Math.max(0.1, this.jetThrottle - dt * 2.5);
+          fxTotal -= v.vx * cfg.mass * 2.4;
         } else {
           this.jetFacing = -1;
-          this.jetThrottle = Math.min(1, Math.max(0.75, this.jetThrottle + dt * 1.4));
+          this.reversedByBrake = true;
+          this.jetThrottle = Math.min(1, Math.max(0.7, this.jetThrottle + dt * 1.4));
         }
       }
 
-      // Flight attitude pitch input (Climb / Dive)
-      const pitchRate = 1.65;
-      if (ascendActive && !descendActive) {
-        this.jetPitch = Math.min(0.56, this.jetPitch + pitchRate * dt);
-      } else if (descendActive && !ascendActive) {
-        this.jetPitch = Math.max(-0.56, this.jetPitch - pitchRate * dt);
+      // Responsive analog/digital elevator pitch steering (-0.60 rad dive .. +0.60 rad climb)
+      const maxPitchRad = 0.6;
+      if (Math.abs(rawPitchStick) > 0.02) {
+        const targetStickPitch = rawPitchStick * maxPitchRad;
+        const slewRate = 2.4;
+        const diff = targetStickPitch - this.jetPitch;
+        const maxDelta = slewRate * dt;
+        this.jetPitch += Math.abs(diff) <= maxDelta ? diff : Math.sign(diff) * maxDelta;
       } else {
-        // Gentle fly-by-wire pitch stability toward level flight
-        this.jetPitch += (0 - this.jetPitch) * Math.min(1, dt * 3.2);
+        // Gentle aerodynamic dihedral stability returns nose smoothly toward level trim
+        this.jetPitch += (0 - this.jetPitch) * Math.min(1, dt * 2.0);
       }
 
-      // Active thrust acceleration along aircraft heading & pitch vector
-      // Full 100% throttle: 685 m/s^2 vs 1.46/s aero damping -> ~469 m/s top speed (~1,085m in 3.0s)
+      // Active thrust acceleration along aircraft nose vector (smoothly tracks jetYawVisual during turns)
       const activeThrust = hasFuel
         ? throttleActive || brakeActive
           ? Math.max(this.jetThrottle, 1.0)
           : this.jetThrottle
         : 0;
       const engPowerMult = 1 + (Math.min(MAX_UPGRADE_LEVEL, Math.max(1, this.upgrades.engine)) - 1) * 0.04;
-      const maxThrustAccel = 685 * activeThrust * engPowerMult;
+      // Slightly reduced top speed: 560 m/s^2 vs 1.44 aero drag -> ~389 m/s base (~420 m/s at Engine Lv3)
+      const maxThrustAccel = 560 * activeThrust * engPowerMult;
+      const yawDrive =
+        Math.abs(this.jetYawVisual) > 0.14
+          ? this.jetYawVisual
+          : this.jetFacing * 0.14;
 
-      fxTotal += this.jetFacing * cfg.mass * maxThrustAccel * Math.cos(this.jetPitch * 0.35);
+      fxTotal += yawDrive * cfg.mass * maxThrustAccel * Math.cos(this.jetPitch * 0.45);
 
-      // Neutral aerodynamic lift cancels gravity while airborne, modulated by Climb/Dive pitch & vertical speed
-      const speedMag = Math.abs(v.vx);
-      const liftRatio = Math.min(1.06, 0.72 + speedMag * 0.025);
+      // Wing lift balances gravity and curves vertical flight path toward nose pitch (climb / dive)
+      const airSpeed = Math.hypot(v.vx, v.vy);
+      const effectiveSpeed = Math.max(46, Math.min(310, airSpeed));
+      const liftRatio = Math.min(1.02, 0.78 + airSpeed * 0.025);
       fyTotal += cfg.mass * grav * liftRatio;
 
-      if (ascendActive && !descendActive) {
-        fyTotal += cfg.mass * (24 + Math.min(26, speedMag * 0.08));
-      } else if (descendActive && !ascendActive) {
-        fyTotal -= cfg.mass * (24 + Math.min(24, speedMag * 0.08));
-      } else {
-        // Vertical lift proportional to nose pitch angle + smooth altitude-hold damping
-        fyTotal += cfg.mass * (this.jetPitch * 42 - v.vy * 4.6);
-      }
+      const desiredVy = effectiveSpeed * Math.sin(this.jetPitch) * 0.56;
+      const liftResponse = Math.min(5.2, 2.6 + airSpeed * 0.014);
+      fyTotal += cfg.mass * (desiredVy - v.vy) * liftResponse;
 
-      // Fly-by-wire attitude controller: v.theta mirrors nose pitch smoothly
+      // Fly-by-wire attitude controller: fuselage smoothly tracks commanded nose pitch
       const targetTheta = this.jetPitch;
-      tauTotal += (targetTheta - v.theta) * 42 - v.omega * 11.5;
+      tauTotal += (targetTheta - v.theta) * 46 - v.omega * 11.5;
 
       // Retracted wheel indicators
       v.rearComp = cfg.suspensionTravel * 0.78;
@@ -756,14 +774,14 @@ export class GameSimulation {
       v.rearGrounded = false;
       v.frontGrounded = false;
 
-      // Ground cushion & soft touch protection while in flight mode
+      // Smooth ground-effect flare & ceiling cushion while airborne
       const groundAtJet = this.terrain.getHeight(v.x);
-      const minFlyHeight = groundAtJet + cfg.wheelRestY + cfg.wheelRadius * 0.85;
+      const minFlyHeight = groundAtJet + cfg.wheelRestY + cfg.wheelRadius * 0.9;
       if (v.y < minFlyHeight) {
         v.y = minFlyHeight;
-        if (v.vy < 0) v.vy = Math.max(0, -v.vy * 0.12);
+        if (v.vy < 0) v.vy = Math.max(0, -v.vy * 0.1);
       }
-      if (v.y > groundAtJet + 52 && v.vy > 0) {
+      if (v.y > groundAtJet + 62 && v.vy > 0) {
         fyTotal -= v.vy * cfg.mass * 5.2;
       }
     } else {
@@ -983,9 +1001,9 @@ export class GameSimulation {
     const diffFactor = getDifficultyProgress(this.maxDistance);
     const diffScore = getDifficultyScore(this.maxDistance);
     if (cfg.canFly && this.isFlying) {
-      // Tuned supersonic aircraft drag (linear + very light high-speed wave drag -> ~469 m/s max)
-      fxTotal -= v.vx * cfg.mass * 1.46;
-      fyTotal -= v.vy * cfg.mass * 0.25;
+      // Tuned supersonic aircraft drag -> ~389 m/s base (~420 m/s lvl 3, Mach ~1.2)
+      fxTotal -= v.vx * cfg.mass * 1.44;
+      fyTotal -= v.vy * cfg.mass * 0.22;
       // Progressive high-altitude turbulence above 5,000m
       if (diffScore > 2.0) {
         const turbStrength = (diffScore - 2.0) * 1.8;
@@ -1135,18 +1153,6 @@ export class GameSimulation {
         gameAudio.playSecretUnlock();
       } else if (this.secretVaultStage === 'claimed' && v.x > -17.5) {
         this.secretVaultStage = 'open';
-      }
-    }
-
-    // Chasm gap fall detection (lethal chasms from 2,600m+ trigger crash if driver falls deep in)
-    if (!this.isFlying) {
-      const gap = this.terrain.getGapAt(v.x);
-      if (gap && gap.lethal) {
-        const failY = Math.min(gap.rimY, gap.landY) - Math.min(gap.depth * 0.56, 3.6);
-        if (v.y < failY) {
-          this.triggerGameOver('crash', v.x, v.y);
-          return;
-        }
       }
     }
 

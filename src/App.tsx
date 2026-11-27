@@ -140,7 +140,13 @@ export default function App() {
     crashed: false,
   });
 
-  const inputRef = useRef<InputState>({gas: false, brake: false, ascend: false, descend: false});
+  const inputRef = useRef<InputState>({
+    gas: false,
+    brake: false,
+    ascend: false,
+    descend: false,
+    pitchInput: 0,
+  });
   const actionRef = useRef<GameActionCallbacks>({
     triggerNitro: () => {},
     triggerAbility: () => {},
@@ -192,7 +198,7 @@ export default function App() {
       onStartCountdown: (_trackId, delayMs) => {
         clearCountdownTimers();
         gameAudio.unlock();
-        inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+        inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
         setSecretVaultOpen(false);
         remoteTrackerRef.current.reset();
         setGameOverSummary(null);
@@ -246,7 +252,7 @@ export default function App() {
       },
       onRematch: () => {
         clearCountdownTimers();
-        inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+        inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
         setSecretVaultOpen(false);
         gameAudio.stopEngine();
         gameAudio.stopMusic();
@@ -314,7 +320,7 @@ export default function App() {
     gameAudio.playClick();
     clearCountdownTimers();
     mpManagerRef.current?.disconnect();
-    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
     setSecretVaultOpen(false);
     setCountdownActive(false);
     setCountdownLabel(null);
@@ -330,7 +336,7 @@ export default function App() {
 
   const pauseRace = useCallback(() => {
     if (screenRef.current !== 'PLAYING') return;
-    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
     if (!mpSnapRef.current.active) {
       gameAudio.stopEngine();
       gameAudio.stopMusic();
@@ -341,7 +347,7 @@ export default function App() {
   const resumeRace = useCallback(() => {
     gameAudio.unlock();
     gameAudio.playClick();
-    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
     setScreen('PLAYING');
     gameAudio.startEngine();
     gameAudio.startMusic();
@@ -351,7 +357,7 @@ export default function App() {
     gameAudio.playClick();
     clearCountdownTimers();
     mpManagerRef.current?.disconnect();
-    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
     setSecretVaultOpen(false);
     gameAudio.stopEngine();
     gameAudio.stopMusic();
@@ -366,7 +372,7 @@ export default function App() {
   }, [clearCountdownTimers]);
 
   const handleGameOver = useCallback((summary: GameOverSummary) => {
-    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
     setSecretVaultOpen(false);
     setGameOverSummary(summary);
     setSave((prev) => {
@@ -515,6 +521,7 @@ export default function App() {
       inputRef.current.brake = false;
       inputRef.current.ascend = false;
       inputRef.current.descend = false;
+      inputRef.current.pitchInput = 0;
     };
 
     const onVisibilityChange = () => {
@@ -707,7 +714,7 @@ export default function App() {
         onEmitMultiplayerState={handleEmitMpState}
         onSpendBankCoins={handleSpendBankCoins}
         onOpenSecretVault={() => {
-          inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+          inputRef.current = {gas: false, brake: false, ascend: false, descend: false, pitchInput: 0};
           setSecretVaultOpen(true);
         }}
         onHudUpdate={handleHudUpdate}

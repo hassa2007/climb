@@ -280,6 +280,7 @@ export interface InputState {
   brake: boolean;
   ascend?: boolean;
   descend?: boolean;
+  pitchInput?: number; // -1 (full dive) .. 0 (level) .. +1 (full climb)
   throttleTarget?: number | null;
 }
 

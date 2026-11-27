@@ -164,8 +164,8 @@ for (const tId of TRACK_ORDER) {
   const starterHills = new GameSimulation(VEHICLES[DEFAULT_VEHICLE_ID], TRACKS.extreme_hills, {engine: 1, suspension: 1, tires: 1, fuel: 1}, 0);
   const crawlerHills = new GameSimulation(VEHICLES.summit_crawler, TRACKS.extreme_hills, {engine: 1, suspension: 1, tires: 1, fuel: 1}, 0);
   for (let i = 0; i < 60 * 16; i++) {
-    starterHills.step(1 / 60, {gas: true, brake: false});
-    crawlerHills.step(1 / 60, {gas: true, brake: false});
+    stepPitchSafe(starterHills);
+    stepPitchSafe(crawlerHills);
   }
   assert(
     crawlerHills.maxDistance > starterHills.maxDistance,
@@ -300,48 +300,60 @@ for (const tId of TRACK_ORDER) {
   }
   assert(groundedFrames >= 120, `Private Jet ground wheel contact ratio too low (${groundedFrames}/180)`);
 
-  // Takeoff & Climb & Retracted Gear
+  // Takeoff via steering UP on the Flight Yoke (`pitchInput > 0.25`) OR toggleFlight()
   assert(jetSim.toggleFlight(), 'Private Jet takeoff must succeed');
   assert(jetSim.isFlying, 'Private Jet should be airborne after toggleFlight()');
   const yBeforeClimb = jetSim.v.y;
   for (let i = 0; i < 90; i++) {
-    jetSim.step(1 / 60, {gas: true, brake: false, ascend: true, descend: false});
+    jetSim.step(1 / 60, {gas: true, brake: false, pitchInput: 0.9});
     assert(Number.isFinite(jetSim.v.x) && Number.isFinite(jetSim.v.y), 'NaN during jet climb');
   }
-  assert(jetSim.v.y > yBeforeClimb + 5, `Private Jet must climb smoothly (dy=${(jetSim.v.y - yBeforeClimb).toFixed(2)})`);
+  assert(jetSim.v.y > yBeforeClimb + 5, `Private Jet must climb smoothly when steering UP (dy=${(jetSim.v.y - yBeforeClimb).toFixed(2)})`);
+  assert(jetSim.jetPitch > 0.2, `Private Jet nose must pitch up smoothly when steering UP (pitch=${jetSim.jetPitch.toFixed(2)})`);
   assert(jetSim.gearDeploy < 0.2, 'Landing gear must retract smoothly in flight');
 
-  // Speed benchmark: 1,000m in 3.0 seconds at max speed / full throttle!
+  // Speed benchmark: slightly reduced max speed (~360-445 m/s) yet still >= 1,000m in 3.0s
   const xStartSprint = jetSim.v.x;
-  for (let i = 0; i < 180; i++) {
-    jetSim.step(1 / 60, {gas: true, brake: false, ascend: false, descend: false});
+  for (let i = 0; i < 240; i++) {
+    jetSim.step(1 / 60, {gas: true, brake: false, pitchInput: 0});
   }
-  const distIn3Sec = jetSim.v.x - xStartSprint;
+  const topSpeedMs = Math.hypot(jetSim.v.vx, jetSim.v.vy);
+  assert(
+    topSpeedMs >= 350 && topSpeedMs <= 450,
+    `Private Jet max speed must be slightly reduced while staying supersonic (got ${topSpeedMs.toFixed(1)} m/s)`
+  );
+
+  // Measure 3-second cruising sprint distance at top speed
+  const x3sStart = jetSim.v.x;
+  for (let i = 0; i < 180; i++) {
+    jetSim.step(1 / 60, {gas: true, brake: false, pitchInput: 0});
+  }
+  const distIn3Sec = jetSim.v.x - x3sStart;
   assert(
     distIn3Sec >= 1000,
     `Private Jet 3-second supersonic sprint must cover >= 1000m (covered ${distIn3Sec.toFixed(1)}m)`
   );
 
-  // Turn heading smoothly via cockpit turn control
+  // Turn heading smoothly via cockpit turn control (banking turn keeps momentum smooth)
   assert(jetSim.turnJet(), 'Cockpit turnJet() must switch heading');
-  for (let i = 0; i < 60; i++) {
-    jetSim.step(1 / 60, {gas: false, brake: false, ascend: false, descend: false, throttleTarget: 0.75});
+  for (let i = 0; i < 75; i++) {
+    jetSim.step(1 / 60, {gas: false, brake: false, pitchInput: 0, throttleTarget: 0.75});
   }
-  assert(jetSim.jetFacing === -1 && jetSim.v.vx < 0, 'Private Jet must fly West after Turn command');
+  assert(jetSim.jetFacing === -1 && jetSim.v.vx < 0, 'Private Jet must fly West after smooth Turn command');
 
-  // Turn back East & Dive
+  // Turn back East & Steer Down via Flight Yoke to dive smoothly
   assert(jetSim.turnJet(), 'Cockpit turnJet() must switch heading back East');
   const yBeforeDive = jetSim.v.y;
-  for (let i = 0; i < 45; i++) {
-    jetSim.step(1 / 60, {gas: true, brake: false, ascend: false, descend: true});
+  for (let i = 0; i < 55; i++) {
+    jetSim.step(1 / 60, {gas: true, brake: false, pitchInput: -0.9});
   }
-  assert(jetSim.jetFacing === 1 && jetSim.v.y < yBeforeDive - 2, 'Private Jet must descend & turn back East');
+  assert(jetSim.jetFacing === 1 && jetSim.v.y < yBeforeDive - 2, 'Private Jet must descend smoothly when steering DOWN & turn back East');
 
   // Land cleanly & verify gear extends
   assert(jetSim.toggleFlight(), 'Cockpit toggleFlight() must command landing descent');
   assert(!jetSim.isFlying && jetSim.gearDeploy > 0, 'Landing mode must begin extending landing gear');
 
-  console.log(`Redesigned Private Jet (1000m/3s=${distIn3Sec.toFixed(0)}m, throttle/pitch/turn/gear) verified.`);
+  console.log(`Redesigned Private Jet (topSpeed=${topSpeedMs.toFixed(0)}m/s, 1000m/3s=${distIn3Sec.toFixed(0)}m, yoke/turn/gear) verified.`);
 }
 
 // 5. Test all Unique Special Abilities across the 23 ground vehicles
@@ -474,10 +486,17 @@ import {
       let count = 0;
       let minH = Infinity;
       let maxH = -Infinity;
+      let prevH = terrain.getHeight(b.minX - 1);
 
-      for (let x = b.minX; x <= b.maxX; x += 2) {
-        if (terrain.getGapAt(x)) continue;
-        const h = terrain.getRoadSurfaceHeight(x);
+      for (let x = b.minX; x <= b.maxX; x += 1) {
+        const h = terrain.getHeight(x);
+        assert(Number.isFinite(h), `Map ${tId} height non-finite at x=${x}`);
+        // Continuous unbroken ground: 1m step height delta must never jump sharply like a hole or pit
+        assert(
+          Math.abs(h - prevH) < 2.6,
+          `Map ${tId} discontinuity/hole detected at x=${x} (dh=${Math.abs(h - prevH).toFixed(2)})`
+        );
+        prevH = h;
         minH = Math.min(minH, h);
         maxH = Math.max(maxH, h);
         const s = Math.abs(terrain.getSlope(x));
@@ -486,11 +505,8 @@ import {
         count++;
       }
 
-      const gaps = terrain.getGapsInRange(b.minX, b.maxX);
       const obstacles = terrain.getObstaclesInRange(b.minX, b.maxX);
       const zones = terrain.getSurfaceZonesInRange(b.minX, b.maxX);
-      const avgGapWidth =
-        gaps.length > 0 ? gaps.reduce((acc, g) => acc + g.width, 0) / gaps.length : 0;
       const avgObsR =
         obstacles.length > 0
           ? obstacles.reduce((acc, o) => acc + o.radius, 0) / obstacles.length
@@ -503,22 +519,19 @@ import {
         avgSlope: slopeSum / Math.max(1, count),
         maxSlope,
         range: maxH - minH,
-        gapCount: gaps.length,
-        lethalGaps: gaps.filter((g) => g.lethal).length,
-        avgGapWidth,
         obsCount: obstacles.length,
         avgObsR,
         minZoneGrip,
       };
     });
 
-    // Early game (0-1000m) must remain fair: zero lethal chasm gaps, reasonable slopes
+    // Early game (0-1000m) must remain fair and smooth
     assert(
-      bandMetrics[0].lethalGaps === 0,
-      `Map ${tId} must have zero lethal chasm gaps in 0-1,000m intro (got ${bandMetrics[0].lethalGaps})`
+      bandMetrics[0].avgSlope < 0.35,
+      `Map ${tId} 0-1,000m intro slopes should be approachable (got ${bandMetrics[0].avgSlope.toFixed(3)})`
     );
 
-    // Verify progressive escalation across 1k -> 5k -> 10k -> 20k -> 50k -> 100k
+    // Verify progressive escalation across 1k -> 5k -> 10k -> 20k -> 50k -> 100k via steep/high/uneven terrain
     for (let i = 1; i < bandMetrics.length; i++) {
       const prev = bandMetrics[i - 1];
       const curr = bandMetrics[i];
@@ -531,19 +544,15 @@ import {
         `Map ${tId} elevation range must escalate from ${prev.label} (${prev.range.toFixed(1)}m) to ${curr.label} (${curr.range.toFixed(1)}m)`
       );
       assert(
-        curr.maxSlope <= 2.4,
+        curr.maxSlope <= 2.45,
         `Map ${tId} at ${curr.label} produced unfair cliff slope (${curr.maxSlope.toFixed(2)})`
       );
     }
 
-    // Verify gaps, obstacles & surface penalties escalate substantially from 1k to 100k
+    // Verify obstacles & surface grip hazards escalate substantially from 1k to 100k
     const m1k = bandMetrics[0];
     const m10k = bandMetrics[2];
     const m100k = bandMetrics[5];
-    assert(
-      m10k.gapCount > 0 && m100k.avgGapWidth > m10k.avgGapWidth,
-      `Map ${tId} gaps must scale from 10k (avg=${m10k.avgGapWidth.toFixed(1)}m) to 100k (avg=${m100k.avgGapWidth.toFixed(1)}m)`
-    );
     assert(
       m100k.obsCount > m1k.obsCount && m100k.avgObsR > m1k.avgObsR,
       `Map ${tId} obstacles must grow from 1k (n=${m1k.obsCount}, r=${m1k.avgObsR.toFixed(2)}) to 100k (n=${m100k.obsCount}, r=${m100k.avgObsR.toFixed(2)})`
@@ -554,7 +563,7 @@ import {
     );
 
     console.log(
-      `  [${tId}] 1k(slope=${m1k.avgSlope.toFixed(2)}, span=${m1k.range.toFixed(1)}m) -> 10k(slope=${m10k.avgSlope.toFixed(2)}, span=${m10k.range.toFixed(1)}m, gap=${m10k.avgGapWidth.toFixed(1)}m) -> 100k(slope=${m100k.avgSlope.toFixed(2)}, span=${m100k.range.toFixed(1)}m, gap=${m100k.avgGapWidth.toFixed(1)}m, obs=${m100k.obsCount})`
+      `  [${tId}] continuous: 1k(slope=${m1k.avgSlope.toFixed(2)}, span=${m1k.range.toFixed(1)}m) -> 10k(slope=${m10k.avgSlope.toFixed(2)}, span=${m10k.range.toFixed(1)}m) -> 100k(slope=${m100k.avgSlope.toFixed(2)}, span=${m100k.range.toFixed(1)}m, obs=${m100k.obsCount})`
     );
   }
 

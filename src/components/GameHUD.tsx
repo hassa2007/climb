@@ -67,13 +67,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 }) => {
   const brakePointers = useRef<Set<number>>(new Set());
   const gasPointers = useRef<Set<number>>(new Set());
-  const ascendPointers = useRef<Set<number>>(new Set());
-  const descendPointers = useRef<Set<number>>(new Set());
+  const yokePointerId = useRef<number | null>(null);
 
   const brakeBtnRef = useRef<HTMLButtonElement | null>(null);
   const gasBtnRef = useRef<HTMLButtonElement | null>(null);
-  const ascendBtnRef = useRef<HTMLButtonElement | null>(null);
-  const descendBtnRef = useRef<HTMLButtonElement | null>(null);
+  const yokeAreaRef = useRef<HTMLDivElement | null>(null);
+  const yokeHandleRef = useRef<HTMLDivElement | null>(null);
 
   const applyButtonVisual = (el: HTMLButtonElement | null, active: boolean) => {
     if (!el) return;
@@ -91,14 +90,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     applyButtonVisual(gasBtnRef.current, active);
   };
 
-  const syncAscendVisual = (active: boolean) => {
-    inputRef.current.ascend = active;
-    applyButtonVisual(ascendBtnRef.current, active);
+  const updateYokeFromClientY = (clientY: number) => {
+    const area = yokeAreaRef.current;
+    if (!area) return;
+    const rect = area.getBoundingClientRect();
+    const centerY = rect.top + rect.height / 2;
+    const halfTravel = Math.max(16, rect.height * 0.36);
+    const normalized = Math.max(-1, Math.min(1, (centerY - clientY) / halfTravel));
+    inputRef.current.pitchInput = normalized;
+    inputRef.current.ascend = normalized > 0.16;
+    inputRef.current.descend = normalized < -0.16;
+    if (yokeHandleRef.current) {
+      const offsetPx = -normalized * halfTravel * 0.72;
+      yokeHandleRef.current.style.transform = `translateY(${offsetPx.toFixed(1)}px) scale(1.04)`;
+    }
   };
 
-  const syncDescendVisual = (active: boolean) => {
-    inputRef.current.descend = active;
-    applyButtonVisual(descendBtnRef.current, active);
+  const resetYoke = () => {
+    yokePointerId.current = null;
+    inputRef.current.pitchInput = 0;
+    inputRef.current.ascend = false;
+    inputRef.current.descend = false;
+    if (yokeHandleRef.current) {
+      yokeHandleRef.current.style.transform = 'translateY(0px) scale(1)';
+    }
   };
 
   const fuelColor =
@@ -547,59 +562,76 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   )}
                 </button>
 
-                {/* Pitch Controls: Climb & Dive */}
-                <div className="flex items-end gap-1.5">
-                  <button
-                    ref={ascendBtnRef}
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      ascendPointers.current.add(e.pointerId);
-                      syncAscendVisual(true);
+                {/* Interactive Aircraft Flight Yoke / Pitch Stick (Steer Up to Climb · Down to Dive) */}
+                <div
+                  ref={yokeAreaRef}
+                  role="slider"
+                  aria-label="Aircraft flight stick climb and dive"
+                  aria-valuemin={-34}
+                  aria-valuemax={34}
+                  aria-valuenow={hud.jetPitchDeg}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    yokePointerId.current = e.pointerId;
+                    updateYokeFromClientY(e.clientY);
+                  }}
+                  onPointerMove={(e) => {
+                    if (yokePointerId.current === e.pointerId) {
+                      updateYokeFromClientY(e.clientY);
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    if (yokePointerId.current === e.pointerId) {
+                      resetYoke();
+                    }
+                  }}
+                  onPointerCancel={(e) => {
+                    if (yokePointerId.current === e.pointerId) {
+                      resetYoke();
+                    }
+                  }}
+                  className="relative w-32 sm:w-36 h-20 sm:h-24 rounded-2xl bg-gradient-to-b from-sky-950/95 via-slate-900/95 to-indigo-950/95 border-2 border-sky-400/75 shadow-xl flex flex-col items-center justify-between py-1.5 px-2.5 select-none touch-none cursor-ns-resize overflow-hidden"
+                >
+                  {/* Artificial horizon pitch tilt background line */}
+                  <div
+                    className="pointer-events-none absolute inset-x-3 top-1/2 h-px bg-sky-300/35 transition-transform duration-75"
+                    style={{
+                      transform: `translateY(${Math.max(-18, Math.min(18, hud.jetPitchDeg * 0.5))}px)`,
                     }}
-                    onPointerUp={(e) => {
-                      ascendPointers.current.delete(e.pointerId);
-                      syncAscendVisual(ascendPointers.current.size > 0);
-                    }}
-                    onPointerCancel={(e) => {
-                      ascendPointers.current.delete(e.pointerId);
-                      syncAscendVisual(ascendPointers.current.size > 0);
-                    }}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-b from-sky-500 to-sky-700 border-2 border-sky-300/80 shadow-xl flex flex-col items-center justify-center text-white select-none"
-                  >
-                    <ArrowUp className="w-5 h-5" />
-                    <span className="text-[11px] font-black">CLIMB</span>
-                    {showControlHints && (
-                      <span className="hidden sm:inline text-[9px] font-semibold opacity-80">W / ↑</span>
-                    )}
-                  </button>
+                  />
 
-                  <button
-                    ref={descendBtnRef}
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      descendPointers.current.add(e.pointerId);
-                      syncDescendVisual(true);
-                    }}
-                    onPointerUp={(e) => {
-                      descendPointers.current.delete(e.pointerId);
-                      syncDescendVisual(descendPointers.current.size > 0);
-                    }}
-                    onPointerCancel={(e) => {
-                      descendPointers.current.delete(e.pointerId);
-                      syncDescendVisual(descendPointers.current.size > 0);
-                    }}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-b from-indigo-600 to-indigo-800 border-2 border-indigo-300/75 shadow-xl flex flex-col items-center justify-center text-white select-none"
+                  <div className="relative z-10 w-full flex items-center justify-between text-[9px] font-black tracking-wide text-sky-300 pointer-events-none">
+                    <span className="inline-flex items-center gap-0.5">
+                      <ArrowUp className="w-3 h-3" />
+                      CLIMB
+                    </span>
+                    <span className="tabular-nums text-amber-300">
+                      {hud.jetPitchDeg > 1
+                        ? `+${hud.jetPitchDeg}°`
+                        : hud.jetPitchDeg < -1
+                          ? `${hud.jetPitchDeg}°`
+                          : 'LVL'}
+                    </span>
+                  </div>
+
+                  {/* Draggable Yoke Handle */}
+                  <div
+                    ref={yokeHandleRef}
+                    className="relative z-10 w-20 sm:w-24 h-7 rounded-xl bg-gradient-to-r from-sky-400 via-cyan-300 to-sky-400 border border-white/80 shadow-lg flex items-center justify-center gap-1.5 text-slate-950 font-black text-[10px] tracking-wider transition-transform duration-75 pointer-events-none"
                   >
-                    <ArrowDown className="w-5 h-5" />
-                    <span className="text-[11px] font-black">DIVE</span>
-                    {showControlHints && (
-                      <span className="hidden sm:inline text-[9px] font-semibold opacity-80">S / ↓</span>
-                    )}
-                  </button>
+                    <span className="w-2.5 h-0.5 rounded-full bg-slate-900/60" />
+                    <span>YOKE</span>
+                    <span className="w-2.5 h-0.5 rounded-full bg-slate-900/60" />
+                  </div>
+
+                  <div className="relative z-10 w-full flex items-center justify-between text-[9px] font-black tracking-wide text-indigo-300 pointer-events-none">
+                    <span className="inline-flex items-center gap-0.5">
+                      <ArrowDown className="w-3 h-3" />
+                      DIVE
+                    </span>
+                    {showControlHints && <span className="opacity-75">W/S · ↑/↓</span>}
+                  </div>
                 </div>
               </>
             )}

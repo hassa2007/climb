@@ -3,7 +3,6 @@ import {GameSimulation} from './physics';
 import {
   CollectibleItem,
   getDifficultyMilestone,
-  TerrainGap,
   TerrainObstacle,
 } from './terrain';
 import {RemoteCarRenderState, TrackConfig, VehicleConfig} from './types';
@@ -163,15 +162,14 @@ export class GameRenderer {
       timeSec
     );
 
-    // 4. Terrain Fill, Chasm Hazards, Slick Zones & Top Crust
-    this.drawGapsBackdrop(ctx, height, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom, timeSec);
+    // 4. Continuous Terrain Fill, Slick Zones & Top Crust
     this.drawTerrain(ctx, width, height, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY);
     this.drawSurfaceZones(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom);
 
     // 4B. Hidden Secret Coin Vault Chamber & Golden Altar (Single-Player Stage 1)
     this.drawSecretVault(ctx, sim, minWorldX, worldToScreenX, worldToScreenY, zoom, timeSec);
 
-    // 5. Distance Milestones, Gap Warnings & Personal Best Flag
+    // 5. Distance Milestones & Personal Best Flag
     this.drawMilestones(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom);
     this.drawObstacles(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom, timeSec);
 
@@ -482,103 +480,6 @@ export class GameRenderer {
     ctx.fill();
   }
 
-  private drawGapsBackdrop(
-    ctx: CanvasRenderingContext2D,
-    height: number,
-    sim: GameSimulation,
-    minWorldX: number,
-    maxWorldX: number,
-    worldToScreenX: (x: number) => number,
-    worldToScreenY: (y: number) => number,
-    zoom: number,
-    timeSec: number
-  ): void {
-    const gaps = sim.terrain.getGapsInRange(minWorldX - 6, maxWorldX + 6);
-    for (let i = 0; i < gaps.length; i++) {
-      const g = gaps[i];
-      const sx0 = worldToScreenX(g.startX);
-      const sx1 = worldToScreenX(g.endX);
-      const topY = Math.min(worldToScreenY(g.rimY), worldToScreenY(g.landY));
-      const floorWorldY = Math.min(g.rimY, g.landY) - g.depth;
-      const floorSY = worldToScreenY(floorWorldY);
-
-      // Dark chasm shadow pocket
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
-      ctx.fillRect(sx0 - zoom * 0.25, topY - 4, sx1 - sx0 + zoom * 0.5, height - topY + 20);
-
-      // Themed hazard fill in lower chasm (lava, water, crevasse glow, laser void)
-      if (g.lethal || g.depth >= 1.8) {
-        const liqY = worldToScreenY(floorWorldY + Math.min(1.6, g.depth * 0.35));
-        let fillCol = 'rgba(15, 23, 42, 0.85)';
-        let crestCol = '#38BDF8';
-        if (g.kind === 'lava') {
-          fillCol = 'rgba(234, 88, 12, 0.88)';
-          crestCol = '#FDE047';
-        } else if (g.kind === 'water') {
-          fillCol = 'rgba(14, 116, 144, 0.82)';
-          crestCol = '#67E8F9';
-        } else if (g.kind === 'crevasse') {
-          fillCol = 'rgba(12, 74, 110, 0.82)';
-          crestCol = '#BAE6FD';
-        } else if (g.kind === 'void') {
-          fillCol = 'rgba(88, 28, 135, 0.55)';
-          crestCol = '#F472B6';
-        } else {
-          fillCol = 'rgba(120, 53, 15, 0.65)';
-          crestCol = '#FB923C';
-        }
-        ctx.fillStyle = fillCol;
-        ctx.fillRect(sx0, liqY, sx1 - sx0, Math.max(8, floorSY - liqY + 12));
-
-        ctx.strokeStyle = crestCol;
-        ctx.lineWidth = Math.max(2, zoom * 0.08);
-        ctx.beginPath();
-        const segs = Math.max(4, Math.round((sx1 - sx0) / Math.max(8, zoom * 0.4)));
-        for (let s = 0; s <= segs; s++) {
-          const u = s / segs;
-          const px = sx0 + (sx1 - sx0) * u;
-          const py = liqY + Math.sin(timeSec * 5 + u * 10 + g.id) * zoom * 0.08;
-          if (s === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.stroke();
-      }
-
-      // Warning Jump Sign before lethal chasms
-      if (g.lethal) {
-        const warnX = g.startX - Math.min(5.2, g.rampLen * 0.85);
-        if (warnX >= minWorldX && warnX <= maxWorldX) {
-          const warnY = sim.terrain.getHeight(warnX);
-          const wx = worldToScreenX(warnX);
-          const wy = worldToScreenY(warnY);
-          ctx.strokeStyle = '#94A3B8';
-          ctx.lineWidth = Math.max(2, zoom * 0.06);
-          ctx.beginPath();
-          ctx.moveTo(wx, wy);
-          ctx.lineTo(wx, wy - zoom * 1.45);
-          ctx.stroke();
-
-          ctx.fillStyle = '#FACC15';
-          ctx.strokeStyle = '#0F172A';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(wx, wy - zoom * 2.05);
-          ctx.lineTo(wx - zoom * 0.45, wy - zoom * 1.35);
-          ctx.lineTo(wx + zoom * 0.45, wy - zoom * 1.35);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#0F172A';
-          ctx.font = `900 ${Math.round(Math.max(10, zoom * 0.32))}px Outfit, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('!', wx, wy - zoom * 1.62);
-        }
-      }
-    }
-  }
-
   private drawTerrain(
     ctx: CanvasRenderingContext2D,
     _width: number,
@@ -592,16 +493,6 @@ export class GameRenderer {
     const track = sim.trackCfg;
     const stepMeters = Math.max(0.45, Math.min(2.4, 14 / Math.max(10, this.camera.zoom)));
     const startX = Math.floor(minWorldX / stepMeters) * stepMeters;
-    const gaps = sim.terrain.getGapsInRange(minWorldX - 2, maxWorldX + 2);
-
-    const isInsideGap = (wx: number): TerrainGap | null => {
-      for (let i = 0; i < gaps.length; i++) {
-        if (wx > gaps[i].startX + 0.08 && wx < gaps[i].endX - 0.08) {
-          return gaps[i];
-        }
-      }
-      return null;
-    };
 
     const groundGrad = ctx.createLinearGradient(0, height * 0.45, 0, height);
     groundGrad.addColorStop(0, track.groundFillTop);
@@ -618,7 +509,7 @@ export class GameRenderer {
     ctx.fillStyle = groundGrad;
     ctx.fill();
 
-    // Draw top surface crust broken cleanly across chasm interiors
+    // Draw continuous unbroken top surface crust across every hill & slope
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
@@ -626,10 +517,6 @@ export class GameRenderer {
       ctx.beginPath();
       let drawing = false;
       for (let wx = startX; wx <= maxWorldX + stepMeters; wx += stepMeters) {
-        if (isInsideGap(wx)) {
-          drawing = false;
-          continue;
-        }
         const sx = worldToScreenX(wx);
         const sy = worldToScreenY(sim.terrain.getHeight(wx));
         if (!drawing) {
@@ -857,7 +744,6 @@ export class GameRenderer {
 
     for (let m = first; m <= maxWorldX; m += milestoneStep) {
       const wx = m + 2;
-      if (sim.terrain.getGapAt(wx)) continue;
       const wy = sim.terrain.getHeight(wx);
       const sx = worldToScreenX(wx);
       const sy = worldToScreenY(wy);

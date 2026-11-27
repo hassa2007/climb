@@ -1066,7 +1066,7 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     noNitro: true,
     canFly: true,
     name: 'Sovereign G-700 Jet',
-    tagline: 'Supersonic twin-turbofan executive jet · Mach 1.3 flight (1,000m in 3s) · No Nitro',
+    tagline: 'Supersonic twin-turbofan executive jet · Mach 1.2 flight (1,000m in 3s) · No Nitro',
     unlockCost: 1000000,
     bodyColor: '#F8FAFC',
     secondaryColor: '#0F172A',
